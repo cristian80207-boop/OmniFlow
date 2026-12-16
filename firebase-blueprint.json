@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Isolated enterprise logistics tenant workspace.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique tenant identifier."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Organization display name."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the tenant owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of tenant creation."
+        }
+      },
+      "required": ["tenantId", "name", "ownerId", "createdAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Role-based membership record binding a verified user to a tenant.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPERVISOR", "DISPATCHER", "SYSTEM_ADMIN", "OPERATOR"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "tenantId", "email", "role", "createdAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Active fleet unit with real-time telemetry and autonomous dispatch status.",
+      "type": "object",
+      "properties": {
+        "vehicleId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "driverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dispatchStatus": {
+          "type": "string",
+          "enum": ["AUTONOMOUS_OPTIMIZED", "FROZEN_ESCALATED"]
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "activeEscalationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastTelemetry": {
+          "type": "object",
+          "description": "Latest telemetry snapshot map."
+        },
+        "lastResolution": {
+          "type": "object",
+          "description": "Latest supervisory resolution summary."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["vehicleId", "tenantId", "driverName", "dispatchStatus", "origin", "destination", "lastTelemetry", "updatedAt"]
+    },
+    "Escalation": {
+      "title": "Escalation",
+      "description": "Human-in-the-loop incident dossier generated when deterministic safety or SLA barriers trigger.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "RESOLVED"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["HIGH", "CRITICAL"]
+        },
+        "rootCauses": {
+          "type": "array",
+          "description": "Deterministic guardrail violations (max 10)."
+        },
+        "telemetrySnapshot": {
+          "type": "object",
+          "description": "Snapshot of vehicle telemetry at time of freeze."
+        },
+        "recommendedRemediations": {
+          "type": "array",
+          "description": "Structured remediation options (max 5)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolution": {
+          "type": "object",
+          "description": "Supervisor override resolution payload."
+        }
+      },
+      "required": ["tenantId", "vehicleId", "status", "priority", "rootCauses", "telemetrySnapshot", "recommendedRemediations", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit entry recording autonomous actions, freezes, and supervisor overrides.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["SYSTEM_INITIALIZATION", "AUTONOMOUS_OPTIMIZATION", "AUTONOMOUS_FREEZE", "SUPERVISOR_RESOLUTION"]
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "escalationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "reasons": {
+          "type": "array",
+          "description": "Guardrail violation codes (max 10)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "supervisor": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "confidenceScore": {
+          "type": "number"
+        },
+        "deltaCorrectionMinutes": {
+          "type": "number"
+        },
+        "vehicleCount": {
+          "type": "number"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "type", "actor", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Tenant root documents for multi-tenant isolation."
+    },
+    "/tenants/{tenantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Verified tenant members and RBAC roles."
+    },
+    "/tenants/{tenantId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Live vehicle fleet telemetry and dispatch states."
+    },
+    "/tenants/{tenantId}/escalations/{escalationId}": {
+      "schema": { "$ref": "#/entities/Escalation" },
+      "description": "Human-in-the-loop escalation dossiers."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit log stream."
+    }
+  }
+}

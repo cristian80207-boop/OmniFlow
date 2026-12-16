@@ -1,0 +1,246 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Bootstrapped admin via verified user email or /admins/{uid} document
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'crisis80215@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isTenantOwner(tenantId) {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid;
+    }
+
+    function isTenantMember(tenantId) {
+      return isEmailVerified() && (
+        isAdmin() ||
+        isTenantOwner(tenantId) ||
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
+      );
+    }
+
+    function isTenantSupervisor(tenantId) {
+      return isEmailVerified() && (
+        isAdmin() ||
+        isTenantOwner(tenantId) ||
+        (
+          exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role in ['SUPERVISOR', 'DISPATCHER', 'SYSTEM_ADMIN']
+        )
+      );
+    }
+
+    // Pillar 2: Standalone Entity Validation Blueprints
+    function isValidTenant(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['tenantId', 'name', 'ownerId', 'createdAt']) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMember(data, tenantId, memberId) {
+      return data.keys().hasAll(['uid', 'tenantId', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'tenantId', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == memberId &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['SUPERVISOR', 'DISPATCHER', 'SYSTEM_ADMIN', 'OPERATOR'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVehicle(data, tenantId, vehicleId) {
+      return data.keys().hasAll(['vehicleId', 'tenantId', 'driverName', 'dispatchStatus', 'origin', 'destination', 'lastTelemetry', 'updatedAt']) &&
+        data.keys().hasOnly(['vehicleId', 'tenantId', 'driverName', 'dispatchStatus', 'origin', 'destination', 'activeEscalationId', 'lastTelemetry', 'lastResolution', 'updatedAt']) &&
+        isValidId(data.vehicleId) &&
+        data.vehicleId == vehicleId &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80 &&
+        data.dispatchStatus in ['AUTONOMOUS_OPTIMIZED', 'FROZEN_ESCALATED'] &&
+        data.origin is string && data.origin.size() >= 2 && data.origin.size() <= 80 &&
+        data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 80 &&
+        (!('activeEscalationId' in data) || data.activeEscalationId == null || (data.activeEscalationId is string && data.activeEscalationId.size() <= 128)) &&
+        data.lastTelemetry is map &&
+        (!('lastResolution' in data) || data.lastResolution == null || data.lastResolution is map) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidEscalation(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'vehicleId', 'status', 'priority', 'rootCauses', 'telemetrySnapshot', 'recommendedRemediations', 'createdAt']) &&
+        data.keys().hasOnly(['tenantId', 'vehicleId', 'status', 'priority', 'rootCauses', 'telemetrySnapshot', 'recommendedRemediations', 'createdAt', 'resolution']) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        isValidId(data.vehicleId) &&
+        data.status in ['OPEN', 'RESOLVED'] &&
+        data.priority in ['HIGH', 'CRITICAL'] &&
+        data.rootCauses is list && data.rootCauses.size() <= 10 && (data.rootCauses.size() == 0 || data.rootCauses[0] is map) &&
+        data.telemetrySnapshot is map &&
+        data.recommendedRemediations is list && data.recommendedRemediations.size() <= 5 && (data.recommendedRemediations.size() == 0 || data.recommendedRemediations[0] is map) &&
+        data.createdAt is timestamp &&
+        (!('resolution' in data) || data.resolution is map);
+    }
+
+    function isValidAuditLog(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'type', 'actor', 'timestamp']) &&
+        data.keys().hasOnly(['tenantId', 'type', 'vehicleId', 'escalationId', 'action', 'reasons', 'notes', 'actor', 'supervisor', 'confidenceScore', 'deltaCorrectionMinutes', 'vehicleCount', 'timestamp']) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.type in ['SYSTEM_INITIALIZATION', 'AUTONOMOUS_OPTIMIZATION', 'AUTONOMOUS_FREEZE', 'SUPERVISOR_RESOLUTION'] &&
+        data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 120 &&
+        data.timestamp == request.time &&
+        (!('vehicleId' in data) || (data.vehicleId is string && data.vehicleId.size() <= 32)) &&
+        (!('escalationId' in data) || (data.escalationId is string && data.escalationId.size() <= 128)) &&
+        (!('action' in data) || (data.action is string && data.action.size() <= 100)) &&
+        (!('reasons' in data) || (data.reasons is list && data.reasons.size() <= 10 && (data.reasons.size() == 0 || data.reasons[0] is string))) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('supervisor' in data) || (data.supervisor is string && data.supervisor.size() <= 254)) &&
+        (!('confidenceScore' in data) || data.confidenceScore is number) &&
+        (!('deltaCorrectionMinutes' in data) || data.deltaCorrectionMinutes is number) &&
+        (!('vehicleCount' in data) || data.vehicleCount is number);
+    }
+
+    // Admin registry (read-only for owner/admin; managed via console or admin)
+    match /admins/{uid} {
+      allow get: if isEmailVerified() && isValidId(uid) && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // Tenant Root Collection
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isTenantMember(tenantId);
+      allow list: if isEmailVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isEmailVerified() && isValidId(tenantId) &&
+        isValidTenant(incoming(), tenantId) &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || incoming().ownerId == request.auth.uid);
+      allow update: if isEmailVerified() && isValidId(tenantId) &&
+        isValidTenant(incoming(), tenantId) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (isAdmin() || isTenantOwner(tenantId)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+      allow delete: if false;
+
+      // PII-Isolated Tenant Members & RBAC
+      match /members/{memberId} {
+        allow get: if isValidId(tenantId) && isValidId(memberId) &&
+          isEmailVerified() && (request.auth.uid == memberId || isTenantOwner(tenantId) || isAdmin());
+        allow list: if isEmailVerified() && resource.data.tenantId == tenantId && (isTenantOwner(tenantId) || isAdmin());
+        allow create: if isEmailVerified() && isValidId(tenantId) && isValidId(memberId) &&
+          isValidMember(incoming(), tenantId, memberId) &&
+          incoming().createdAt == request.time &&
+          (
+            isAdmin() ||
+            isTenantOwner(tenantId) ||
+            (
+              existsAfter(/databases/$(database)/documents/tenants/$(tenantId)) &&
+              getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid &&
+              memberId == request.auth.uid
+            )
+          );
+        allow update: if isEmailVerified() && isValidId(tenantId) && isValidId(memberId) &&
+          isValidMember(incoming(), tenantId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isTenantOwner(tenantId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email']);
+        allow delete: if isValidId(tenantId) && isValidId(memberId) && (isAdmin() || isTenantOwner(tenantId));
+      }
+
+      // Vehicles Subcollection
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(tenantId) && isValidId(vehicleId) && isTenantMember(tenantId);
+        allow list: if isEmailVerified() && isTenantMember(tenantId);
+        allow create: if isEmailVerified() && isValidId(tenantId) && isValidId(vehicleId) &&
+          isValidVehicle(incoming(), tenantId, vehicleId) &&
+          isTenantSupervisor(tenantId);
+        allow update: if isEmailVerified() && isValidId(tenantId) && isValidId(vehicleId) &&
+          isValidVehicle(incoming(), tenantId, vehicleId) &&
+          incoming().vehicleId == existing().vehicleId &&
+          incoming().tenantId == existing().tenantId &&
+          isTenantSupervisor(tenantId) &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dispatchStatus', 'lastTelemetry', 'activeEscalationId', 'lastResolution', 'updatedAt', 'driverName', 'origin', 'destination'
+            ])
+          );
+        allow delete: if isValidId(tenantId) && isValidId(vehicleId) && isAdmin();
+      }
+
+      // Escalation Dossiers Subcollection
+      match /escalations/{escalationId} {
+        allow get: if isValidId(tenantId) && isValidId(escalationId) && isTenantMember(tenantId);
+        allow list: if isEmailVerified() && isTenantMember(tenantId);
+        allow create: if isEmailVerified() && isValidId(tenantId) && isValidId(escalationId) &&
+          isValidEscalation(incoming(), tenantId) &&
+          incoming().createdAt == request.time &&
+          incoming().status == 'OPEN' &&
+          isTenantSupervisor(tenantId) &&
+          existsAfter(/databases/$(database)/documents/tenants/$(tenantId)/vehicles/$(incoming().vehicleId));
+        allow update: if isEmailVerified() && isValidId(tenantId) && isValidId(escalationId) &&
+          isValidEscalation(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().vehicleId == existing().vehicleId &&
+          incoming().createdAt == existing().createdAt &&
+          isTenantSupervisor(tenantId) &&
+          (
+            isAdmin() ||
+            (
+              existing().status == 'OPEN' &&
+              incoming().status == 'RESOLVED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolution'])
+            )
+          );
+        allow delete: if isValidId(tenantId) && isValidId(escalationId) && isAdmin();
+      }
+
+      // Immutable Operational Audit Trail
+      match /auditLogs/{logId} {
+        allow get: if isValidId(tenantId) && isValidId(logId) && isTenantMember(tenantId);
+        allow list: if isEmailVerified() && isTenantMember(tenantId);
+        allow create: if isEmailVerified() && isValidId(tenantId) && isValidId(logId) &&
+          isValidAuditLog(incoming(), tenantId) &&
+          isTenantSupervisor(tenantId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

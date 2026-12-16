@@ -1,0 +1,6 @@
+{
+  "name": "OmniFlow Dispatch",
+  "description": "Autonomous multi-agent dispatch control system with deterministic safety barriers, Firestore multi-tenant isolation, and human-in-the-loop escalation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
